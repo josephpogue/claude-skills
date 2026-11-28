@@ -37,8 +37,43 @@ _HEAL_METHOD = {"click": "click", "type": "fill", "keyboard_type": "type",
                 "select_native": "select"}
 
 
+# Commands whose session method takes `value`: the ones `--secret` may stand in for `--value` on.
+_VALUE_CMDS = {"type", "keyboard_type", "type_focused", "select", "select_native", "act"}
+
+
+def _resolve_secret(ref: str) -> str:
+    """The value for a `--secret` ref, read here in the daemon. Imported only here: the
+    published frontier-go-wild skill ships this file without creds.py."""
+    try:
+        import creds
+    except ImportError:
+        raise RuntimeError("secrets need browser-pilot/creds.py") from None
+    try:
+        return creds.get(ref)
+    except creds.CredsError as e:
+        raise RuntimeError(str(e)) from None
+
+
 async def _run_command(session, cmd: str, cargs: dict, profile: str, ask=None):
-    """Run one command, and repair the step in place if a selector has moved.
+    """Run one command. A `secret` ref is resolved here, and the value never leaves: the
+    session gets it, the healer does not, and the result or error text that comes back has
+    every occurrence of it replaced by the ref (a page call can echo what it was given)."""
+    cargs = dict(cargs)
+    secret = cargs.pop("secret", None)
+    if secret is None:
+        return await _run_step(session, cmd, cargs, profile, ask)
+    value = _resolve_secret(secret)
+    cargs["value"] = value
+    scrub = (lambda t: t.replace(value, secret)) if value else (lambda t: t)
+    try:
+        out = await _run_step(session, cmd, cargs, profile, ask, scrub)
+    except Exception as e:
+        raise RuntimeError(scrub(f"{type(e).__name__}: {e}")) from None
+    return json.loads(json.dumps(out).replace(json.dumps(value)[1:-1], secret)) if value else out
+
+
+async def _run_step(session, cmd: str, cargs: dict, profile: str, ask=None, scrub=None):
+    """Run one step, and repair it in place if a selector has moved.
 
     `intent` is what makes this different from a plain call: it is the step said
     in words ("the box where the email address is typed"), which is what the
@@ -60,8 +95,9 @@ async def _run_command(session, cmd: str, cargs: dict, profile: str, ask=None):
         import heal
         outcome = await heal.heal_step(
             session, site=site, key=key or cargs.get("selector") or cmd,
-            intent=intent or "", error=f"{type(e).__name__}: {e}",
-            method=_HEAL_METHOD.get(cmd, "click"), value=cargs.get("value"),
+            intent=intent or "", error=(scrub or str)(f"{type(e).__name__}: {e}"),
+            method=_HEAL_METHOD.get(cmd, "click"),
+            value=None if scrub else cargs.get("value"),
             ask=ask,
             run_id=os.environ.get("BROWSER_PILOT_RUN_ID"),
             signals_dir=os.environ.get("BROWSER_PILOT_SIGNALS_DIR"),
@@ -104,6 +140,8 @@ async def _serve(profile: str, headless: bool, state_file: str | None) -> None:
             elif cmd in _DISPATCH:
                 result = await _run_command(session, cmd, cargs, profile)
                 resp = {"ok": True, "result": result}
+                if cargs.get("secret") is not None:
+                    resp["secret"] = cargs["secret"]  # the ref, never the value
             else:
                 resp = {"ok": False, "error": f"unknown cmd: {cmd}"}
         except Exception as e:  # isolate per-command failure
@@ -196,6 +234,7 @@ def main() -> int:
     p.add_argument("--headed", action="store_true")
     p.add_argument("--headless", dest="headless", action="store_true")
     p.add_argument("--url"); p.add_argument("--selector"); p.add_argument("--value")
+    p.add_argument("--secret", help="a store key (logins.<site>.<field>) the daemon types, in place of --value")
     # The session methods already take a timeout_ms (session.py wait/click/press), but
     # the command line had no way to pass one, so every wait, click and press ran on
     # Playwright's 5000 ms default however long the caller meant to wait.
@@ -217,6 +256,11 @@ def main() -> int:
     p.add_argument("--foreground", action="store_true",
                    help="run the daemon in the foreground (blocks); default is detached")
     a = p.parse_args()
+    if a.secret is not None:
+        if a.value is not None:
+            p.error("--secret and --value cannot be used together")
+        if a.cmd not in _VALUE_CMDS:
+            p.error(f"--secret needs a command that takes a value ({', '.join(sorted(_VALUE_CMDS))}), not {a.cmd}")
     if a.cmd == "serve":
         headless = not a.headed
         if a.foreground:
@@ -224,7 +268,7 @@ def main() -> int:
             return 0
         return _serve_detached(a.profile, headless, a.state)
     args = {k: v for k, v in
-            {"url": a.url, "selector": a.selector, "value": a.value,
+            {"url": a.url, "selector": a.selector, "value": a.value, "secret": a.secret,
              "key": a.key, "path": a.path, "expression": a.expression,
              "delay_ms": a.delay_ms, "timeout_ms": a.timeout_ms, "tag": a.tag, "n": a.n,
              "pattern": a.pattern, "element_id": a.element_id,

@@ -18,8 +18,8 @@ layout matches the installed layout. No category buckets — keep it flat.
   the user to run it once on a new machine. One folder per skill — no separate
   `setup-<skill>` companion. See `frontier-go-wild`.
 - Never commit secrets. Credentials live in the user's local
-  `~/.config/credentials/store.toml`, written by the skill's `setup.sh` at
-  install time, never in this repo.
+  credentials store, written by the skill's `setup.sh` at
+  install time (the script names the path), never in this repo.
 - Skills reach each other by prose invocation ("run `bash setup.sh` in the skill
   folder"), not by cross-folder file links.
 - `skills/frontier-go-wild/` code (`search.py`, `flight-search/`, `browser-pilot/`)

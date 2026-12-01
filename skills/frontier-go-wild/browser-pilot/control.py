@@ -218,7 +218,7 @@ def _serve_detached(profile: str, headless: bool, state_file: str | None) -> int
 
 
 async def _client(cmd: str, profile: str, args: dict) -> int:
-    reader, writer = await asyncio.open_unix_connection(_sock_path(profile))
+    reader, writer = await asyncio.open_unix_connection(_sock_path(profile), limit=2**26)
     writer.write((json.dumps({"cmd": cmd, "args": args}) + "\n").encode())
     await writer.drain()
     line = await reader.readline()

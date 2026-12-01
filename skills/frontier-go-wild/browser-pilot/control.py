@@ -267,6 +267,10 @@ def main() -> int:
             asyncio.run(_serve(a.profile, headless, a.state))
             return 0
         return _serve_detached(a.profile, headless, a.state)
+    # The detached daemon works in the folder it started in, so a relative path
+    # would land there; resolve it against the caller's folder instead.
+    if a.path is not None:
+        a.path = os.path.abspath(os.path.expanduser(a.path))
     args = {k: v for k, v in
             {"url": a.url, "selector": a.selector, "value": a.value, "secret": a.secret,
              "key": a.key, "path": a.path, "expression": a.expression,
